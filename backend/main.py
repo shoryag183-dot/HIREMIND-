@@ -55,11 +55,22 @@ async def ask_ai(system: str, prompt: str) -> Optional[str]:
     if not key: return None
     model=os.getenv('AI_MODEL','gpt-4o-mini')
     payload={'model':model,'temperature':0.2,'messages':[{'role':'system','content':system},{'role':'user','content':prompt}]}
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            r=await client.post(base+'/chat/completions',headers={'Authorization':f'Bearer {key}'},json=payload)
-            r.raise_for_status(); return r.json()['choices'][0]['message']['content']
-    except Exception as e: raise HTTPException(502, f'AI provider error: {str(e)[:300]}')
+    import asyncio
+    last=None
+    for attempt in range(4):
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                r=await client.post(base+'/chat/completions',headers={'Authorization':f'Bearer {key}'},json=payload)
+                if r.status_code in (429,503) and attempt<3:
+                    last=r; await asyncio.sleep(2**attempt*2); continue
+                r.raise_for_status(); return r.json()['choices'][0]['message']['content']
+        except httpx.HTTPStatusError as e:
+            raise HTTPException(502, f'AI provider error: {str(e)[:300]}')
+        except Exception as e:
+            last=e
+            if attempt<3: await asyncio.sleep(2**attempt*2); continue
+            raise HTTPException(502, f'AI provider error: {str(e)[:300]}')
+    raise HTTPException(502, f'AI provider error: {str(last)[:300]}')
 
 def fallback_score(jd: str, resume: str):
     words=lambda s:set(re.findall(r'[a-zA-Z+#.]{2,}',s.lower()))
