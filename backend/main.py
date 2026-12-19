@@ -26,11 +26,28 @@ def extract_text(filename: str, data: bytes) -> str:
     ext = filename.lower().rsplit('.',1)[-1] if '.' in filename else ''
     try:
         if ext == 'pdf':
-            reader = PdfReader(BytesIO(data)); return '\n'.join(p.extract_text() or '' for p in reader.pages)[:30000]
+            reader = PdfReader(BytesIO(data))
+            if reader.is_encrypted:
+                try: reader.decrypt('')
+                except Exception: raise HTTPException(400, 'Ye PDF password-protected hai. Password hata kar ya TXT/DOCX upload karein.')
+            text = '\n'.join((p.extract_text() or '').strip() for p in reader.pages).strip()
+            if not text:
+                raise HTTPException(400, 'Is PDF mein text layer nahi hai (ye scanned/photo wali PDF ho sakti hai). Resume ka text copy karke paste karein ya DOCX/TXT upload karein.')
+            return text[:30000]
         if ext == 'docx':
-            doc = Document(BytesIO(data)); return '\n'.join(p.text for p in doc.paragraphs)[:30000]
-        if ext in ('txt','md'): return data.decode('utf-8',errors='ignore')[:30000]
-    except Exception as e: raise HTTPException(400, f'Resume read nahi ho paya: {e}')
+            doc = Document(BytesIO(data))
+            parts = [p.text for p in doc.paragraphs]
+            for table in doc.tables:
+                for row in table.rows:
+                    for cell in row.cells:
+                        parts.append(cell.text)
+            return '\n'.join(x for x in parts if x and x.strip())[:30000]
+        if ext in ('txt','md'):
+            return data.decode('utf-8', errors='ignore')[:30000]
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(400, f'Resume read nahi ho paya: {e}')
     raise HTTPException(400, 'Sirf PDF, DOCX aur TXT resume supported hain.')
 
 async def ask_ai(system: str, prompt: str) -> Optional[str]:
